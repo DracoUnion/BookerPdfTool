@@ -132,19 +132,24 @@ class PDFOcrOrchestrator:
             page.md = self.agent.ocr(img=img)
             del img
         else:
-            page.md = tomd(oxide_page.html())   
+            page.md = tomd(oxide_page.html(include_images=True))   
         gc.collect()
         malloc_trim_linux()
         logger.debug(f'[3] 识别页码 {page.pgno + 1} 完成')
 
 
     def _tr_proc_img(
-        self, img: bytes, page: Page, img_dir: str, pdf_hash: str
+        self, oxide_page: PdfPage, page: Page, img_dir: str, pdf_hash: str
     ) -> None:
         logger.debug(f'[4] 处理图像 {page.pgno}')
         md = page.md
         pgno = page.pgno
         img_links = re.findall(r'!\[.*?\]\([\s\S]+?\)', md)
+        if not img_links:
+            page.img_proc = True
+            return
+        
+        img = oxide_page.render(self.args.dpi, 'png')
         for j, link in enumerate(img_links):
             m1 = re.search(
                 r'bbox=\[(\d+\.\d+),\x20(\d+\.\d+),'
@@ -262,9 +267,9 @@ class PDFOcrOrchestrator:
         save_step = max(min(len(pages) // 5, 100), 1)
         for i, pg in enumerate(tqdm.tqdm(pages)):
             if not pg.img_proc:
-                img = doc[pg.pgno].render(self.args.dpi, 'png')
+                oxide_page = doc[pg.pgno]
                 self._submit(
-                    self._tr_proc_img, img, pg, img_dir, pdf_hash,
+                    self._tr_proc_img, oxide_page, pg, img_dir, pdf_hash,
                 )
                 if len(self._hdls) > self.args.page_threads:
                    self._collect_hdls() 
