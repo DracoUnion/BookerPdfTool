@@ -248,7 +248,6 @@ class PDFOcrOrchestrator:
     def ocr_pages(
         self, doc: PdfDocument, pdf_data: bytes,
         pages: List[Page], 
-        img_dir: str, 
     ) -> None:
         """[3] VLM 识别每页图像。原地填充 pages.md。"""
         logger.info('[3] 识别图像')
