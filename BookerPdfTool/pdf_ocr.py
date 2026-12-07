@@ -163,22 +163,22 @@ class PDFOcrOrchestrator:
         img_dir = self.paths['img_dir']
         md = page.md
         pgno = page.pgno
-        img_bboxes = re.findall(
+        ms = list(re.finditer(
             r'!\[.*?\]\('
             r'bbox=\[(\d+\.\d+),\x20(\d+\.\d+),'
             r'\x20(\d+\.\d+),\x20(\d+\.\d+)\]'
             r'\)', 
             md
-        )
-        if not img_bboxes:
+        ))
+        if not ms:
             page.img_proc = True
             return
         
         img = oxide_page.render(self.args.dpi, 'png')
-        for j, bbox in enumerate(img_bboxes):
+        for j, m in enumerate(ms):
             bbox = [
-                float(bbox[0]), float(bbox[1]),
-                float(bbox[2]), float(bbox[3]),
+                float(m.group(1)), float(m.group(2)),
+                float(m.group(3)), float(m.group(4)),
             ]
             img_pt = _corp_img(img, bbox)
             img_pt = pngquant(img_pt)
@@ -186,7 +186,7 @@ class PDFOcrOrchestrator:
             img_ffname = path.join(img_dir, img_fname)
             logger.debug(f'[5] {img_ffname}')
             open(img_ffname, 'wb').write(img_pt)
-            md = md.replace(bbox, f'![](img/{img_fname})')
+            md = md.replace(m.group(), f'![](img/{img_fname})')
             page.md = md
         page.img_proc = True
 
