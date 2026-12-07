@@ -580,7 +580,21 @@ def pdf_ocr_file_safe(args: argparse.Namespace) -> None:
     except:
         logger.warn(traceback.format_exc())
 
+def intersect_bbox(bbox1, bbox2):
+    return (
+        max(bbox1[0], bbox2[0]),
+        max(bbox1[1], bbox2[1]),
+        min(bbox1[2], bbox2[2]),
+        min(bbox1[3], bbox2[3]),
+    )
 
+def norm_bbox(bbox):
+    return (
+        bbox[0],
+        bbox[1],
+        bbox[0] + bbox[2],
+        bbox[1] + bbox[3],
+    )
 
 def is_scanned_page(page: PdfPage, text_threshold=20, image_coverage_threshold=0.8):
     """
@@ -593,7 +607,7 @@ def is_scanned_page(page: PdfPage, text_threshold=20, image_coverage_threshold=0
         return False
 
     # 2. 图像覆盖检查
-    # page_bbox = page.bbox
+    page_bbox = norm_bbox(page.bbox)
     page_area = page.width * page.height
     total_image_area = 0
 
@@ -601,10 +615,11 @@ def is_scanned_page(page: PdfPage, text_threshold=20, image_coverage_threshold=0
     image_list = page.images
     for img in image_list:
         # 获取该图片在页面上的显示区域
-        bbox = img['bbox']
+        bbox = norm_bbox(img['bbox'])
         # 计算当前图片与页面的交集面积
-        # intersection = bbox_insersection(page_bbox, bbox)
-        total_image_area += bbox[2] * bbox[3]
+        intersection = intersect_bbox(page_bbox, bbox)
+        w, h = intersection[2] - intersection[0], intersection[3] - intersection[2]
+        total_image_area += w * h
 
     # 计算图像覆盖比例
     coverage_ratio = total_image_area / page_area if page_area > 0 else 0
