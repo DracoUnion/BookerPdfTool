@@ -12,7 +12,6 @@ import os
 import hashlib
 import shutil
 import yaml
-# import pymupdf as pymu
 from pdf_oxide.pdf_oxide import PdfDocument, Page as PdfPage
 import functools
 import cv2
@@ -126,8 +125,6 @@ class PDFOcrOrchestrator:
 
     def _tr_ocr_page(self, oxide_page: PdfPage, page: Page) -> None:
         logger.debug(f'[3] 识别页码 {page.pgno + 1}')
-        # doc = pymu.open('pdf', BytesIO(pdf_data))
-        # pymu_page = doc[page.pgno]
         if self.args.force_ocr or \
            is_scanned_page(oxide_page, self.args.text_thres, self.args.img_thres):
             img = oxide_page.render(self.args.dpi, 'png')
@@ -239,7 +236,6 @@ class PDFOcrOrchestrator:
         """[3] VLM 识别每页图像。原地填充 pages.md。"""
         logger.info('[3] 识别图像')
         page_fname = self.paths['page_fname']
-        # doc = pymu.open('pdf', BytesIO(pdf_data))
         save_step = max(min(len(pages) // 5, 100), 1)
         for i, pg in enumerate(tqdm.tqdm(pages)):
             if not pg.md:

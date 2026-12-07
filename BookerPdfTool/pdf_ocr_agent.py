@@ -26,8 +26,6 @@ import shutil
 
 import yaml
 
-import pymupdf as pymu
-
 import functools
 
 import cv2

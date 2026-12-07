@@ -43,7 +43,7 @@ dependencies = [
     "requests",
     "pyquery",
     "imgyaso",
-    "PyMuPdf",
+    "pdf_oxide",
     "img2pdf",
     "rarfile",
     "numpy",
