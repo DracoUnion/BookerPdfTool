@@ -12,7 +12,8 @@ import os
 import hashlib
 import shutil
 import yaml
-import pymupdf as pymu
+# import pymupdf as pymu
+from pdf_oxide.pdf_oxide import PdfDocument, Page as PdfPage
 import functools
 import cv2
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed, ProcessPoolExecutor
@@ -123,20 +124,18 @@ class PDFOcrOrchestrator:
 
     # ── 线程池任务 ────────────────────────────────
 
-    def _tr_ocr_page(self, pymu_page: pymu.Page, page: Page) -> None:
+    def _tr_ocr_page(self, oxide_page: PdfPage, page: Page) -> None:
         logger.debug(f'[3] 识别页码 {page.pgno + 1}')
         # doc = pymu.open('pdf', BytesIO(pdf_data))
         # pymu_page = doc[page.pgno]
         if self.args.force_ocr or \
-           is_scanned_page(pymu_page, self.args.text_thres, self.args.img_thres):
-            img = pymu_page \
-                .get_pixmap(dpi=self.args.dpi) \
-                .pil_tobytes('png')
+           is_scanned_page(oxide_page, self.args.text_thres, self.args.img_thres):
+            img = oxide_page.render(self.args.dpi, 'png')
             img = pngquant(img)
             page.md = self.agent.ocr(img=img)
             del img
         else:
-            page.md = tomd(pymu_page.get_text('html'))   
+            page.md = tomd(oxide_page.html())   
         gc.collect()
         malloc_trim_linux()
         logger.debug(f'[3] 识别页码 {page.pgno + 1} 完成')
@@ -215,15 +214,15 @@ class PDFOcrOrchestrator:
     #   fix_toc(full_text, res) → full_text
     #   write_output(full_text, name_cn) → None
 
-    def load_pdf(self) -> Tuple[pymu.Document, str]:
+    def load_pdf(self) -> Tuple[PdfDocument, str]:
         """[1] 加载 PDF 文件。返回 (doc, pdf_hash)。"""
         logger.info(f'[1] 加载 {self.args.fname}')
         pdf = open(self.args.fname, 'rb').read()
         pdf_hash = hashlib.md5(pdf).hexdigest()
-        doc = pymu.open('pdf', BytesIO(pdf))
+        doc = PdfDocument.from_bytes(pdf)
         return doc, pdf, pdf_hash
 
-    def init_page(self, doc: pymu.Document) -> List[Page]:
+    def init_page(self, doc: PdfDocument) -> List[Page]:
         """[2] 加载或初始化 meta.yaml。返回 Meta。"""
         page_fname = self.paths['page_fname']
         logger.info(f'[2] 初始化 {page_fname}')
@@ -234,7 +233,7 @@ class PDFOcrOrchestrator:
         return pages
 
     def ocr_pages(
-        self, doc: pymu.Document, pdf_data: bytes,
+        self, doc: PdfDocument, pdf_data: bytes,
         pages: List[Page], 
     ) -> None:
         """[3] VLM 识别每页图像。原地填充 pages.md。"""
@@ -244,9 +243,9 @@ class PDFOcrOrchestrator:
         save_step = max(min(len(pages) // 5, 100), 1)
         for i, pg in enumerate(tqdm.tqdm(pages)):
             if not pg.md:
-                pymu_page = doc[pg.pgno]
+                oxide_page = doc[pg.pgno]
                 self._submit(
-                    self._tr_ocr_page, pymu_page, pg, 
+                    self._tr_ocr_page, oxide_page, pg, 
                 )
                 if len(self._hdls) > self.args.page_threads:
                     self._collect_hdls()
@@ -256,7 +255,7 @@ class PDFOcrOrchestrator:
         write_yaml_model(page_fname, pages)
 
     def process_images(
-        self, doc: pymu.Document, pages: List[Page], 
+        self, doc: PdfDocument, pages: List[Page], 
         pdf_hash: str,
     ) -> None:
         """[4] 裁切并保存页面中的插图。原地填充 pages.md/img_proc。"""
@@ -267,9 +266,7 @@ class PDFOcrOrchestrator:
         save_step = max(min(len(pages) // 5, 100), 1)
         for i, pg in enumerate(tqdm.tqdm(pages)):
             if not pg.img_proc:
-                img = doc[pg.pgno] \
-                    .get_pixmap(dpi=self.args.dpi) \
-                    .pil_tobytes('png')
+                img = doc[pg.pgno].render(self.args.dpi, 'png')
                 self._submit(
                     self._tr_proc_img, img, pg, img_dir, pdf_hash,
                 )
@@ -583,29 +580,31 @@ def pdf_ocr_file_safe(args: argparse.Namespace) -> None:
     except:
         logger.warn(traceback.format_exc())
 
-def is_scanned_page(page: pymu.Page, text_threshold=20, image_coverage_threshold=0.8):
+
+
+def is_scanned_page(page: PdfPage, text_threshold=20, image_coverage_threshold=0.8):
     """
     综合判断一个PDF页面是否为扫描件
     """
     # 1. 文本检查
-    text = page.get_text().strip()
+    text = page.text
     if len(text) >= text_threshold:
         # 如果文本量足够，基本可以判定为非扫描件
         return False
 
     # 2. 图像覆盖检查
-    page_rect = page.rect
-    page_area = abs(page_rect)
+    # page_bbox = page.bbox
+    page_area = page.width * page.height
     total_image_area = 0
 
     # 获取页面中所有图片的列表
-    image_list = page.get_images(full=True)
+    image_list = page.images
     for img in image_list:
         # 获取该图片在页面上的显示区域
-        bbox = page.get_image_bbox(img)
+        bbox = img['bbox']
         # 计算当前图片与页面的交集面积
-        intersection = bbox & page_rect
-        total_image_area += abs(intersection)
+        # intersection = bbox_insersection(page_bbox, bbox)
+        total_image_area += bbox[2] * bbox[3]
 
     # 计算图像覆盖比例
     coverage_ratio = total_image_area / page_area if page_area > 0 else 0
