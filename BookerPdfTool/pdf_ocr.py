@@ -123,7 +123,11 @@ class PDFOcrOrchestrator:
 
     # ── 线程池任务 ────────────────────────────────
 
-    def _tr_ocr_page(self, oxide_page: PdfPage, page: Page) -> None:
+    def _tr_ocr_page(
+        self, 
+        oxide_page: PdfPage, 
+        page: Page,
+    ) -> None:
         logger.debug(f'[3] 识别页码 {page.pgno + 1}')
         if self.args.force_ocr or \
            is_scanned_page(oxide_page, self.args.text_thres, self.args.img_thres):
@@ -132,59 +136,57 @@ class PDFOcrOrchestrator:
             page.md = self.agent.ocr(img=img)
             del img
         else:
-            html = oxide_page.html(include_images=False)
+            img_dir = self.paths['img_dir']
+            html = oxide_page.html(
+                include_images=True,
+                embed_images=False,
+                image_output_dir=img_dir,
+            )
             page.md = tomd(html)
-            # 图片以 bbox 引用占位，避免 Base64 编码开销；步骤 4 按 m1 路径裁切保存
-            for j, img_info in enumerate(oxide_page.images):
-                x, y, w, h = img_info['bbox']
-                xmin = max(0.0, min(1.0, x / oxide_page.width))
-                ymin = max(0.0, min(1.0, y / oxide_page.height))
-                xmax = max(0.0, min(1.0, (x + w) / oxide_page.width))
-                ymax = max(0.0, min(1.0, (y + h) / oxide_page.height))
-                page.md += f'\n\n![](bbox=[{xmin:.4f}, {ymin:.4f}, {xmax:.4f}, {ymax:.4f}])'
+            page.md = re.sub(
+                r'!\[(.*?)\]\((.+?)\)',
+                lambda m: f'![{m.group(1)}](img/{path.basename(m.group(2))})',
+                page.md
+            )
         gc.collect()
         malloc_trim_linux()
         logger.debug(f'[3] 识别页码 {page.pgno + 1} 完成')
 
 
     def _tr_proc_img(
-        self, oxide_page: PdfPage, page: Page, img_dir: str, pdf_hash: str
+        self, 
+        oxide_page: PdfPage, 
+        page: Page, 
+        pdf_hash: str
     ) -> None:
         logger.debug(f'[4] 处理图像 {page.pgno}')
+        img_dir = self.paths['img_dir']
         md = page.md
         pgno = page.pgno
-        img_links = re.findall(r'!\[.*?\]\([\s\S]+?\)', md)
-        if not img_links:
+        img_bboxes = re.findall(
+            r'!\[.*?\]\('
+            r'bbox=\[(\d+\.\d+),\x20(\d+\.\d+),'
+            r'\x20(\d+\.\d+),\x20(\d+\.\d+)\]'
+            r'\)', 
+            md
+        )
+        if not img_bboxes:
             page.img_proc = True
             return
         
         img = oxide_page.render(self.args.dpi, 'png')
-        for j, link in enumerate(img_links):
-            m1 = re.search(
-                r'bbox=\[(\d+\.\d+),\x20(\d+\.\d+),'
-                r'\x20(\d+\.\d+),\x20(\d+\.\d+)\]',
-                link,
-            )
-            m2 = re.search(
-                r'data:image/\w+;base64,([\w+=/\n]+)', link
-            )
-            if not m1 and not m2:
-                continue
-            if m1:
-                bbox = [
-                    float(m1.group(1)), float(m1.group(2)),
-                    float(m1.group(3)), float(m1.group(4)),
-                ]
-                img_pt = _corp_img(img, bbox)
-            else:
-                img_pt = base64.b64decode(
-                    m2.group(1).replace('\n', ''))
+        for j, bbox in enumerate(img_bboxes):
+            bbox = [
+                float(bbox[0]), float(bbox[1]),
+                float(bbox[2]), float(bbox[3]),
+            ]
+            img_pt = _corp_img(img, bbox)
             img_pt = pngquant(img_pt)
             img_fname = f'{pdf_hash}_{pgno}_{j}.png'
             img_ffname = path.join(img_dir, img_fname)
             logger.debug(f'[5] {img_ffname}')
             open(img_ffname, 'wb').write(img_pt)
-            md = md.replace(link, f'![](img/{img_fname})')
+            md = md.replace(bbox, f'![](img/{img_fname})')
             page.md = md
         page.img_proc = True
 
@@ -246,6 +248,7 @@ class PDFOcrOrchestrator:
     def ocr_pages(
         self, doc: PdfDocument, pdf_data: bytes,
         pages: List[Page], 
+        img_dir: str, 
     ) -> None:
         """[3] VLM 识别每页图像。原地填充 pages.md。"""
         logger.info('[3] 识别图像')
@@ -270,7 +273,7 @@ class PDFOcrOrchestrator:
     ) -> None:
         """[4] 裁切并保存页面中的插图。原地填充 pages.md/img_proc。"""
         logger.info('[4] 处理图片')
-        page_fname = self.paths['page_fname']
+        page_fname = self.paths['page_fname']        
         img_dir = self.paths['img_dir']
         os.makedirs(img_dir, exist_ok=True)
         save_step = max(min(len(pages) // 5, 100), 1)
@@ -278,7 +281,7 @@ class PDFOcrOrchestrator:
             if not pg.img_proc:
                 oxide_page = doc[pg.pgno]
                 self._submit(
-                    self._tr_proc_img, oxide_page, pg, img_dir, pdf_hash,
+                    self._tr_proc_img, oxide_page, pg, pdf_hash,
                 )
                 if len(self._hdls) > self.args.page_threads:
                    self._collect_hdls() 
