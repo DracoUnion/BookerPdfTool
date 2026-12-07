@@ -132,7 +132,16 @@ class PDFOcrOrchestrator:
             page.md = self.agent.ocr(img=img)
             del img
         else:
-            page.md = tomd(oxide_page.html(include_images=True))   
+            html = oxide_page.html(include_images=False)
+            page.md = tomd(html)
+            # 图片以 bbox 引用占位，避免 Base64 编码开销；步骤 4 按 m1 路径裁切保存
+            for j, img_info in enumerate(oxide_page.images):
+                x, y, w, h = img_info['bbox']
+                xmin = max(0.0, min(1.0, x / oxide_page.width))
+                ymin = max(0.0, min(1.0, y / oxide_page.height))
+                xmax = max(0.0, min(1.0, (x + w) / oxide_page.width))
+                ymax = max(0.0, min(1.0, (y + h) / oxide_page.height))
+                page.md += f'\n\n![](bbox=[{xmin:.4f}, {ymin:.4f}, {xmax:.4f}, {ymax:.4f}])'
         gc.collect()
         malloc_trim_linux()
         logger.debug(f'[3] 识别页码 {page.pgno + 1} 完成')
