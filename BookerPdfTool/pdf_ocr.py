@@ -276,7 +276,7 @@ class PDFOcrOrchestrator:
                 is_scanned = self.args.force_ocr or is_scanned_page(
                     oxide_page, self.args.text_thres, self.args.img_thres,
                 )
-                rendered_img = self._render_page(doc, pg.pgno) if is_scanned else None
+                rendered_img = doc[pg.pgno].render(self.args.dpi, 'png') if is_scanned else None
                 self._submit(
                     self._tr_ocr_page, oxide_page, pg, rendered_img, is_scanned,
                 )
@@ -307,7 +307,7 @@ class PDFOcrOrchestrator:
                     r'\)',
                     pg.md,
                 ))
-                rendered_img = self._render_page(doc, pg.pgno) if has_bbox else None
+                rendered_img = doc[pg.pgno].render(self.args.dpi, 'png') if has_bbox else None
                 self._submit(
                     self._tr_proc_img, pg, pdf_hash, rendered_img,
                 )
