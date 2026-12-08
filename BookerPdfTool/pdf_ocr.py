@@ -148,7 +148,7 @@ class PDFOcrOrchestrator:
                 lambda m: f'![{m.group(1)}](img/{path.basename(m.group(2))})',
                 page.md
             )
-            for img_fname in re.findall(r'!\[.*?\]\(img/(.+?)\)'):
+            for img_fname in re.findall(r'!\[.*?\]\(img/(.+?)\)', page.md):
                 img_fname = path.join(img_dir, img_fname)
                 img_data = open(img_fname, 'rb').read()
                 img_data = pngquant(img_data)
