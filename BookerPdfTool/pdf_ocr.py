@@ -148,6 +148,11 @@ class PDFOcrOrchestrator:
                 lambda m: f'![{m.group(1)}](img/{path.basename(m.group(2))})',
                 page.md
             )
+            for img_fname in re.findall(r'!\[.*?\]\(img/(.+?)\)'):
+                img_fname = path.join(img_dir, img_fname)
+                img_data = open(img_fname, 'rb').read()
+                img_data = pngquant(img_data)
+                open(img_fname, 'wb').write(img_data)
         gc.collect()
         malloc_trim_linux()
         logger.debug(f'[3] 识别页码 {page.pgno + 1} 完成')
