@@ -123,15 +123,25 @@ class PDFOcrOrchestrator:
 
     # ── 线程池任务 ────────────────────────────────
 
+    # pdf_oxide 的 Page.render() 在线程池并发调用会触发
+    # PyBorrowMutError（pdf_oxide 0.3.78 的 GIL 处理缺陷），
+    # 因此渲染统一放在主线程完成，工作线程只消费渲染出的字节。
+
+    def _render_page(self, doc: PdfDocument, pgno: int) -> bytes:
+        """主线程渲染指定页为 PNG 字节。"""
+        return doc[pgno].render(self.args.dpi, 'png')
+
     def _tr_ocr_page(
-        self, 
-        oxide_page: PdfPage, 
+        self,
+        oxide_page: PdfPage,
         page: Page,
+        rendered_img: Optional[bytes] = None,
+        is_scanned: bool = False,
     ) -> None:
         logger.debug(f'[3] 识别页码 {page.pgno + 1}')
-        if self.args.force_ocr or \
-           is_scanned_page(oxide_page, self.args.text_thres, self.args.img_thres):
-            img = oxide_page.render(self.args.dpi, 'png')
+        if is_scanned:
+            # rendered_img 由主线程预渲染（render 不可并发）
+            img = rendered_img
             img = pngquant(img)
             page.md = self.agent.ocr(img=img)
             del img
@@ -159,10 +169,10 @@ class PDFOcrOrchestrator:
 
 
     def _tr_proc_img(
-        self, 
-        oxide_page: PdfPage, 
-        page: Page, 
-        pdf_hash: str
+        self,
+        page: Page,
+        pdf_hash: str,
+        rendered_img: Optional[bytes] = None,
     ) -> None:
         logger.debug(f'[4] 处理图像 {page.pgno}')
         img_dir = self.paths['img_dir']
@@ -172,14 +182,14 @@ class PDFOcrOrchestrator:
             r'!\[.*?\]\('
             r'bbox=\[(\d+\.\d+),\x20(\d+\.\d+),'
             r'\x20(\d+\.\d+),\x20(\d+\.\d+)\]'
-            r'\)', 
+            r'\)',
             md
         ))
         if not ms:
             page.img_proc = True
             return
-        
-        img = oxide_page.render(self.args.dpi, 'png')
+
+        img = rendered_img
         for j, m in enumerate(ms):
             bbox = [
                 float(m.group(1)), float(m.group(2)),
@@ -261,8 +271,14 @@ class PDFOcrOrchestrator:
         for i, pg in enumerate(tqdm.tqdm(pages)):
             if not pg.md:
                 oxide_page = doc[pg.pgno]
+                # 主线程判断是否扫描件（is_scanned_page 仅读 text/images，可并发安全）
+                # 与渲染，避免工作线程并发调用 render 触发 PyBorrowMutError。
+                is_scanned = self.args.force_ocr or is_scanned_page(
+                    oxide_page, self.args.text_thres, self.args.img_thres,
+                )
+                rendered_img = self._render_page(doc, pg.pgno) if is_scanned else None
                 self._submit(
-                    self._tr_ocr_page, oxide_page, pg, 
+                    self._tr_ocr_page, oxide_page, pg, rendered_img, is_scanned,
                 )
                 if len(self._hdls) > self.args.page_threads:
                     self._collect_hdls()
@@ -283,9 +299,17 @@ class PDFOcrOrchestrator:
         save_step = max(min(len(pages) // 5, 100), 1)
         for i, pg in enumerate(tqdm.tqdm(pages)):
             if not pg.img_proc:
-                oxide_page = doc[pg.pgno]
+                # 仅当页内存在 bbox 插图时才在主线程渲染，避免并发 render
+                has_bbox = bool(re.search(
+                    r'!\[.*?\]\('
+                    r'bbox=\[(\d+\.\d+),\x20(\d+\.\d+),'
+                    r'\x20(\d+\.\d+),\x20(\d+\.\d+)\]'
+                    r'\)',
+                    pg.md,
+                ))
+                rendered_img = self._render_page(doc, pg.pgno) if has_bbox else None
                 self._submit(
-                    self._tr_proc_img, oxide_page, pg, pdf_hash,
+                    self._tr_proc_img, pg, pdf_hash, rendered_img,
                 )
                 if len(self._hdls) > self.args.page_threads:
                    self._collect_hdls() 
