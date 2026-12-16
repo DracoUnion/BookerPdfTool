@@ -226,19 +226,20 @@ def write_text(fname: str, text: str, append: bool = False) -> None:
     open(fname, 'a' if append else 'w', encoding='utf8').write(text)
 
 
-def json_dump_model(obj) -> str:
+def _to_serializable(obj):
+    """将对象（含 pydantic 模型/嵌套列表）递归转换为可 JSON/YAML 序列化的数据。"""
     if isinstance(obj, BaseModel):
-        obj = obj.model_dump()
-    elif isinstance(obj, list):
-        obj = [it.dict() if isinstance(it, BaseModel) else it for it in obj]
-    return json.dumps(obj, ensure_ascii=False)
+        return obj.model_dump()
+    if isinstance(obj, list):
+        return [_to_serializable(it) for it in obj]
+    return obj
 
+def json_dump_model(obj) -> str:
+    """将对象（含 pydantic 模型/列表/嵌套列表）序列化为 JSON 字符串。"""
+    return json.dumps(_to_serializable(obj), ensure_ascii=False)
 
 def write_yaml_model(fname: str, obj: Any) -> None:
-    if isinstance(obj, BaseModel):
-        obj = obj.model_dump()
-    elif isinstance(obj, list):
-        obj = [it.dict() if isinstance(it, BaseModel) else it for it in obj]
+    obj = _to_serializable(obj)
     parent = path.dirname(fname)
     if parent:
         os.makedirs(parent, exist_ok=True)
