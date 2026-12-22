@@ -87,6 +87,7 @@ def main():
 
     parser = build_parser()
     args = parser.parse_args()
+    setup_debug_logging(args)
     args.func(args)
 
 if __name__ == "__main__": main()
