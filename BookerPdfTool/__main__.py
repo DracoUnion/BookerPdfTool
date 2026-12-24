@@ -17,6 +17,7 @@ def build_parser():
     tti_url = os.environ.get('TTI_BASE_URL')
     tti_model = os.environ.get('TTI_MODEL', '')
     tti_type = os.environ.get("TTI_API_TYPE", "openai")
+    ttv_type = os.environ.get('TTV_API_TYPE', 'seedance')
 
     parser = argparse.ArgumentParser(prog="BookerPdfTool", description="iBooker PDF tool", formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-v", "--version", action="version", version=f"BookerPdfTool version: {__version__}")
@@ -36,6 +37,9 @@ def build_parser():
     parser.add_argument("-im", "--tti-model", default=tti_model, help="文生图模型名称")
     parser.add_argument("-ip", "--tti-type", default=tti_type,
                             help="文生图/图生图后端：seedance（方舟 Seedream）、minimax（MiniMax H3-Image）或 openai（默认；默认取环境变量 TTI_API_TYPE）")
+
+    parser.add_argument('-vp', '--ttv-type', default=ttv_type,
+                        help='图生视频后端：minimax（MiniMax H3 原生）或 seedance（Ark 兼容，默认；默认取环境变量 TTV_API_TYPE）')
     parser.add_argument("-ua", "--user-agent", default='claude-cli/2.1.41 (external, cli)', help="HTTP User-Agent 请求头")
     parser.add_argument("-ST", "--no-stream", action='store_true', help="关闭流式输出模式")
     parser.add_argument("-eb", "--extra-body", help="额外请求体")
