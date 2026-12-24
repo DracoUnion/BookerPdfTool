@@ -63,7 +63,7 @@ def clean_md_llm(md, args, nlines=1000):
         json_repair.loads(ext_code_block(s))
     )
     res: List[CleanHeadingLineResult] = llm.ask_chatgpt_retry(
-        ques, args.model, args, 
+        ques, args.oai_model, args, 
         parse_output=parse_output,
     )
 

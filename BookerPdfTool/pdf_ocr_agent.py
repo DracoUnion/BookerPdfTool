@@ -146,7 +146,7 @@ class PdfOcrAgent:
         )
         res: OCRResult = self.llm.call_vlm_retry(
             img, OCR_PMT,
-            model_name=self.args.vmodel,
+            model_name=self.args.oai_vmodel,
             args=self.args,
             parse_output=parse_output,
         )
@@ -184,7 +184,7 @@ class PdfOcrAgent:
         r = read_text(cache_fname)
         if r: return int('[TRUE]' in r)
         ques = render_prompt(MERGE_PMT, prev=prev_line, next=next_line)
-        ans = self.llm.ask_chatgpt_retry(ques, self.args.model, self.args)
+        ans = self.llm.ask_chatgpt_retry(ques, self.args.oai_model, self.args)
         write_text(cache_fname, ans)
         return int('[TRUE]' in ans)
 
@@ -197,7 +197,7 @@ class PdfOcrAgent:
         if r: return r
         ques = render_prompt(POSTPROC_PMT, text=text)
         res = self.llm.ask_chatgpt_retry(
-            ques, self.args.model, self.args,
+            ques, self.args.oai_model, self.args,
             parse_output=ext_cont_block,
         )
         write_text(cache_fname, res)
@@ -212,7 +212,7 @@ class PdfOcrAgent:
         if r: return r
         ques = render_prompt(TRANS_BODY_PMT, text=text)
         res = self.llm.ask_chatgpt_retry(
-            ques, self.args.model, self.args,
+            ques, self.args.oai_model, self.args,
             parse_output=ext_cont_block,
         )
         write_text(cache_fname, res)
@@ -231,7 +231,7 @@ class PdfOcrAgent:
             **json_repair.loads(ext_code_block(ans))
         )
         res = self.llm.ask_chatgpt_retry(
-            ques, self.args.model, self.args,
+            ques, self.args.oai_model, self.args,
             parse_output,
         )
         write_yaml_model(cache_fname, res)
@@ -245,7 +245,7 @@ class PdfOcrAgent:
         r = read_text(cache_fname)
         if r: return r
         ques = render_prompt(TRANS_TITLE_PMT, text=title)
-        res = self.llm.ask_chatgpt_retry(ques, self.args.model, self.args)
+        res = self.llm.ask_chatgpt_retry(ques, self.args.oai_model, self.args)
         res = res.strip()
         write_text(cache_fname, res)
         return res
