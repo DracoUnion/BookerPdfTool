@@ -471,59 +471,194 @@ class PDFOcrOrchestrator:
             open(summary_fname, 'w', encoding='utf8') \
                 .write('\n'.join(toc))
 
-    def _tr_ch_split_llm(self, lines, args):
-        starts = self.split_agent.split(lines)
-        checks = self.split_agent.check_split(lines, starts)
-        judges = self.split_agent.judge_split(lines, starts, checks)
+    def _tr_ch_split_llm(self, lines, args, signals=None):
+        starts = self.split_agent.split(lines, signals=signals)
+        checks = self.split_agent.check_split(lines, starts, signals=signals)
+        judges = self.split_agent.judge_split(lines, starts, checks, signals=signals)
         return judges
 
-    def _split_chapters(self, md):
-        logger.info('[6] 分章节')
-        chs_fname = self.paths['chs_fname']
-        chs = read_yaml_model(chs_fname, None)
-        if chs: return chs
-        if not self.args.split: return [md]
-        
-        lines = md.split('\n')
-        lines_obj = [
-            {
-                'no': i,
-                'line': l[:50] + '...' if len(l) > 50 else l,
-            }
-            for i, l in enumerate(lines)
-        ]
-        res: List[JudgeSplitAccResult] = []
+    def _parallel_initial_split(self, lines_obj, signals):
+        """[6.2] 并行调用 split/check/judge，窗口内过滤 signals，按行号去重排序。
+
+        每个窗口只携带落在窗口行号内的 signals；跨窗口重复提名按 `no`
+        去重，保留 confidence 高者。LLM 编造的行号（不在输入行号集合内）
+        一律丢弃。
+        """
+        valid_nos = {l['no'] for l in lines_obj}
+        step = max(self.args.split_limit - self.args.split_overlap, 1)
+        best = {}
+
         def res_callback(r):
-            nonlocal res
-            res += r.chapter_starts
-        for i in range(0, len(lines_obj), self.args.split_limit - self.args.split_overlap):
-            part = lines_obj[i: i+self.args.split_limit]
-            h = self.pool.submit(
-                self._tr_ch_split_llm,
-                part, self.args
+            for a in (r.chapter_starts or []):
+                if a.no not in valid_nos:
+                    logger.warn(f'[6.2] 丢弃编造行号 {a.no}')
+                    continue
+                old = best.get(a.no)
+                if old is None or a.confidence > old.confidence:
+                    best[a.no] = a
+
+        for i in range(0, len(lines_obj), step):
+            part = lines_obj[i: i + self.args.split_limit]
+            window_nos = {l['no'] for l in part}
+            window_signals = [s for s in signals if s.line_no in window_nos]
+            self._submit(
+                self._tr_ch_split_llm, part, self.args, window_signals,
             )
-            self._hdls.append(h)
             if len(self._hdls) > self.args.page_threads:
                 self._collect_hdls(res_callback)
-
-        
         self._collect_hdls(res_callback)
-        res.sort(key=lambda x: x.no)
+        return sorted(best.values(), key=lambda a: a.no)
 
-        chs = [[]]
-        split_lines = {r.no for r in res}
-        for i, l in enumerate(lines):
-            if i in split_lines:
-                chs.append([])
-            chs[-1].append(l)
-        chs = ['\n'.join(ch) for ch in chs]
+    def _build_chapters_from_starts(self, starts, lines_obj, lines):
+        """把 chapter_starts 转成 InitialChapter 列表。
 
+        首章 start_line 之前的内容（前言/序言等）并入首章，避免丢文本。
+        """
+        valid_nos = {l['no'] for l in lines_obj}
+        accs = sorted(
+            [a for a in starts if a.no in valid_nos],
+            key=lambda a: a.no,
+        )
+        if not accs:
+            return []
+        last_no = len(lines) - 1
+        chapters: List[InitialChapter] = []
+        for i, a in enumerate(accs):
+            end = accs[i + 1].no - 1 if i + 1 < len(accs) else last_no
+            start = max(a.no, 0)
+            if i == 0 and start > 0:
+                logger.info(f'[6.2] 首章前的 {start} 行并入首章')
+                start = 0
+            chapters.append(InitialChapter(
+                chapter_id=len(chapters),
+                start_line=start,
+                end_line=max(end, start),
+                title_line=a.no,
+                title_text=lines[a.no] if 0 <= a.no <= last_no else '',
+                boundary_confidence=a.confidence,
+            ))
+        return chapters
+
+    def _apply_repairs(self, lines, patches):
+        """按补丁修改 lines，只处理 insert_number / downgrade_heading。"""
+        for p in patches:
+            if p.action not in ('insert_number', 'downgrade_heading'):
+                continue
+            if not 0 <= p.line_no < len(lines):
+                logger.warn(f'[6.6] 补丁行号 {p.line_no} 越界，跳过')
+                continue
+            old = lines[p.line_no]
+            if p.old_text and old.strip() != p.old_text.strip():
+                logger.warn(f'[6.6] 行 {p.line_no} 原文已变，跳过补丁')
+                continue
+            logger.debug(f'[6.6] {p.action} {p.line_no}：{old} => {p.new_text}')
+            lines[p.line_no] = p.new_text
+        return lines
+
+    def _split_chapters(self, md):
+        """[6] 六步分章流水线。算法在 ResplitAgent，编排在 Orchestrator。"""
+        logger.info('[6] 分章节')
+        chs_fname = self.paths['chs_fname']
+        result_fname = path.join(self.paths['meta_dir'], 'split_result.yaml')
+
+        chs = read_yaml_model(chs_fname, None)
+        if chs:
+            return chs
+        if not self.args.split:
+            return [md]
+
+        lines = md.split('\n')
+        lines_obj = [
+            {'no': i, 'line': l[:50] + '...' if len(l) > 50 else l}
+            for i, l in enumerate(lines)
+        ]
+
+        # Step1 正则信号
+        signals = self.split_agent.extract_signals(lines_obj).signals
+        logger.info(f'[6.1] 正则信号 {len(signals)} 条')
+
+        # Step2 初步分章
+        starts = self._parallel_initial_split(lines_obj, signals)
+        if not starts:
+            logger.warn('[6.2] 未识别到章节，全书作为一章')
+            chs = [md]
+            write_yaml_model(chs_fname, chs)
+            return chs
+        chapters = self._build_chapters_from_starts(starts, lines_obj, lines)
+        logger.info(f'[6.2] 初步分章 {len(chapters)} 章')
+
+        # Step3 编号众数
+        modes = self.split_agent.estimate_number_modes(
+            lines_obj, chapters, signals,
+        )
+
+        # Step4 规则定号
+        seq = self.split_agent.fill_chapter_numbers(chapters, modes, signals)
+        logger.info(
+            f'[6.4] 最终 {len(seq.chapters)} 章，'
+            f'合并 {sum(1 for d in seq.decisions if d.action == "merge_prev")} 次，'
+            f'跳号 {sum(1 for d in seq.decisions if d.action == "gap")} 次'
+        )
+
+        # Step5 编号冲突复核
+        reviews = self.split_agent.review_numbers(
+            lines_obj, seq.chapters, seq.decisions, signals,
+        )
+        final_chapters = self.split_agent.apply_review_policy(
+            seq.chapters, reviews, signals,
+        )
+
+        # Step6 标题修复（可选，默认 dry-run）
+        repairs = []
+        if getattr(self.args, 'repair', False):
+            repairs = self.split_agent.repair_titles(
+                lines_obj, final_chapters,
+            ).patches
+            logger.info(f'[6.6] 生成修复补丁 {len(repairs)} 条')
+            if getattr(self.args, 'apply_repair', False):
+                lines = self._apply_repairs(lines, repairs)
+                logger.info('[6.6] 已应用修复补丁')
+
+        # 切分
+        chs = [
+            '\n'.join(lines[ch.start_line: ch.end_line + 1])
+            for ch in final_chapters
+        ]
+
+        # 落盘
+        result = FinalChapterSplitResult(
+            chapters=final_chapters,
+            signals=signals,
+            modes=modes,
+            decisions=seq.decisions,
+            reviews=reviews.reviews,
+            repairs=repairs,
+            diagnostics={
+                'signal_count': len(signals),
+                'initial_chapter_count': len(chapters),
+                'final_chapter_count': len(final_chapters),
+                'merge_count': sum(
+                    1 for d in seq.decisions if d.action == 'merge_prev'
+                ),
+                'gap_numbers': [
+                    d.final_number for d in seq.decisions if d.action == 'gap'
+                ],
+                'inferred_count': sum(1 for c in final_chapters if c.inferred),
+                'review_conflict_count': len(reviews.reviews),
+            },
+        )
+        write_yaml_model(result_fname, result)
         write_yaml_model(chs_fname, chs)
+        logger.info(f'[6] 完成，共 {len(chs)} 章')
         return chs
 
     # ── 主流程 ─────────────────────────────────────
 
     def run(self) -> None:
+        if getattr(self.args, 'apply_repair', False) and \
+           not getattr(self.args, 'repair', False):
+            logger.warn('--apply-repair 需要配合 --repair，已自动关闭')
+            self.args.apply_repair = False
         if not self.args.fname.endswith('.pdf'):
             logger.fatal('请提供PDF文件')
             return
@@ -685,4 +820,8 @@ def reg_subparser(subparsers):
     pdf_ocr_parser.add_argument("-tt", "--text-thres", type=int, default=20, help="")
     pdf_ocr_parser.add_argument("-it", "--img-thres", type=float, default=0.8, help="")
     pdf_ocr_parser.add_argument("-fo", "--force-ocr", action='store_true', help="")
+    pdf_ocr_parser.add_argument("--repair", action='store_true',
+        help="生成章节标题修复补丁（dry-run）")
+    pdf_ocr_parser.add_argument("--apply-repair", action='store_true',
+        help="应用修复补丁，需配合 --repair")
     pdf_ocr_parser.set_defaults(func=pdf_ocr)
