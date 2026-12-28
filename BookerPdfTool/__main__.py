@@ -6,7 +6,7 @@ import sys
 import logging
 import os
 from . import __version__
-from . import office_tool, img_tool, html_tool, toggle_bw, zip_tool, pdg_tool, dedup, sspline, pdf_ocr
+from . import office_tool, img_tool, html_tool, toggle_bw, zip_tool, pdg_tool, dedup, sspline, pdf_ocr, resplit
 
 def build_parser():
     openai_key = os.environ.get('OPENAI_API_KEY')
@@ -60,6 +60,7 @@ def build_parser():
     dedup.reg_subparser(subparsers)
     sspline.reg_subparser(subparsers)
     pdf_ocr.reg_subparser(subparsers)
+    resplit.reg_subparser(subparsers)
 
     return parser
 

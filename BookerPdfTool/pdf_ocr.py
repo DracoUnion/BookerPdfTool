@@ -611,8 +611,11 @@ class PDFOcrOrchestrator:
         # Step6 标题修复（可选，默认 dry-run）
         repairs = []
         if getattr(self.args, 'repair', False):
+            # 传完整文本而非截断的 lines_obj，否则补丁 old_text 与新文本
+            # 对不上，_apply_repairs 会误判"原文已变"而跳过。
+            lines_full = [{'no': i, 'line': l} for i, l in enumerate(lines)]
             repairs = self.split_agent.repair_titles(
-                lines_obj, final_chapters,
+                lines_full, final_chapters,
             ).patches
             logger.info(f'[6.6] 生成修复补丁 {len(repairs)} 条')
             if getattr(self.args, 'apply_repair', False):
