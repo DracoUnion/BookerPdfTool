@@ -54,17 +54,24 @@ class ResplitOrchestrator:
 
     def step_collect_md(self, root: str, recur: bool) -> List[str]:
         """[1] 收集目录下的 md 文件并排序。recur 为真时递归子目录。"""
-        fnames: List[str] = []
+        excludes = ['README.md', 'SUMMARY.md']
         if recur:
-            for dirpath, _, files in os.walk(root):
-                for f in files:
-                    if f.lower().endswith('.md'):
-                        fnames.append(path.join(dirpath, f))
+            fnames = [
+                path.join(dirpath, f)
+                for dirpath, _, files in os.walk(root)
+                for f in files
+                if f.lower().endswith('.md')
+            ]
         else:
-            for f in os.listdir(root):
-                fp = path.join(root, f)
-                if os.path.isfile(fp) and f.lower().endswith('.md'):
-                    fnames.append(fp)
+            fnames = [
+                path.join(root, f)
+                for f in os.listdir(root)
+                if f.lower().endswith('.md')
+            ]
+        fnames = [
+            f for f in fnames 
+            if path.basename(f) not in excludes
+        ]
         fnames.sort()
         return fnames
 
